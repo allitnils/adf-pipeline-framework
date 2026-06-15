@@ -1,0 +1,24 @@
+{
+  "name": "ls_adls_managed_identity",
+  "properties": {
+    "type": "AzureBlobFS",
+    "description": "ADLS Gen2 linked service using Managed Identity authentication. No credentials stored in ADF.",
+    "parameters": {
+      "StorageAccountName": { "type": "string" }
+    },
+    "typeProperties": {
+      "url": {
+        "value": "@{concat('https://', linkedService().StorageAccountName, '.dfs.core.windows.net')}",
+        "type": "Expression"
+      },
+      "credential": {
+        "referenceName": "mi_adf_identity",
+        "type": "CredentialReference"
+      }
+    },
+    "connectVia": {
+      "referenceName": "AutoResolveIntegrationRuntime",
+      "type": "IntegrationRuntimeReference"
+    }
+  }
+}

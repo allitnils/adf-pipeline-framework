@@ -1,0 +1,139 @@
+{
+  "name": "pl_ingest_sql_watermark",
+  "properties": {
+    "description": "Incremental SQL ingestion using high-watermark pattern. Reads rows modified since the last successful run and writes them to ADLS as Parquet.",
+    "parameters": {
+      "SourceSchema": { "type": "string", "defaultValue": "dbo" },
+      "SourceTable": { "type": "string" },
+      "WatermarkColumn": { "type": "string", "defaultValue": "ModifiedAt" },
+      "TargetContainer": { "type": "string" },
+      "TargetFolder": { "type": "string" },
+      "LinkedServiceName": { "type": "string" },
+      "ControlDbLinkedService": { "type": "string", "defaultValue": "ls_control_db" }
+    },
+    "variables": {
+      "CurrentWatermark": { "type": "String" },
+      "NewWatermark": { "type": "String" },
+      "RowCount": { "type": "Integer", "defaultValue": 0 }
+    },
+    "activities": [
+      {
+        "name": "LookupCurrentWatermark",
+        "type": "Lookup",
+        "linkedServiceName": { "referenceName": "@pipeline().parameters.ControlDbLinkedService", "type": "LinkedServiceReference" },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": {
+              "value": "SELECT ISNULL(CONVERT(varchar(30), last_watermark, 121), '1900-01-01 00:00:00.000') AS last_watermark\nFROM dbo.pipeline_watermarks\nWHERE pipeline_name = '@{pipeline().Pipeline}'\n  AND source_table = '@{pipeline().parameters.SourceSchema}.@{pipeline().parameters.SourceTable}'",
+              "type": "Expression"
+            },
+            "firstRowOnly": true
+          }
+        }
+      },
+      {
+        "name": "SetCurrentWatermark",
+        "type": "SetVariable",
+        "dependsOn": [{ "activity": "LookupCurrentWatermark", "dependencyConditions": ["Succeeded"] }],
+        "typeProperties": {
+          "variableName": "CurrentWatermark",
+          "value": { "value": "@activity('LookupCurrentWatermark').output.firstRow.last_watermark", "type": "Expression" }
+        }
+      },
+      {
+        "name": "CopyIncrementalData",
+        "type": "Copy",
+        "dependsOn": [{ "activity": "SetCurrentWatermark", "dependencyConditions": ["Succeeded"] }],
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": {
+              "value": "SELECT *, GETUTCDATE() AS _extracted_at\nFROM [@{pipeline().parameters.SourceSchema}].[@{pipeline().parameters.SourceTable}]\nWHERE [@{pipeline().parameters.WatermarkColumn}] > '@{variables('CurrentWatermark')}'",
+              "type": "Expression"
+            },
+            "queryTimeout": "02:00:00"
+          },
+          "sink": {
+            "type": "ParquetSink",
+            "storeSettings": {
+              "type": "AzureBlobFSWriteSettings"
+            },
+            "formatSettings": {
+              "type": "ParquetWriteSettings"
+            }
+          },
+          "enableStaging": false,
+          "translator": {
+            "type": "TabularTranslator",
+            "typeConversion": true,
+            "typeConversionSettings": {
+              "allowDataTruncation": true,
+              "treatBooleanAsNumber": false
+            }
+          }
+        },
+        "inputs": [{
+          "referenceName": "ds_sql_table",
+          "type": "DatasetReference",
+          "parameters": {
+            "SchemaName": "@pipeline().parameters.SourceSchema",
+            "TableName": "@pipeline().parameters.SourceTable",
+            "LinkedServiceName": "@pipeline().parameters.LinkedServiceName"
+          }
+        }],
+        "outputs": [{
+          "referenceName": "ds_adls_parquet",
+          "type": "DatasetReference",
+          "parameters": {
+            "Container": "@pipeline().parameters.TargetContainer",
+            "FolderPath": "@concat(pipeline().parameters.TargetFolder, '/', formatDateTime(utcNow(), 'yyyy/MM/dd'))",
+            "FileName": "@concat(pipeline().parameters.SourceTable, '_', formatDateTime(utcNow(), 'yyyyMMddHHmmss'), '.parquet')"
+          }
+        }]
+      },
+      {
+        "name": "SetRowCount",
+        "type": "SetVariable",
+        "dependsOn": [{ "activity": "CopyIncrementalData", "dependencyConditions": ["Succeeded"] }],
+        "typeProperties": {
+          "variableName": "RowCount",
+          "value": { "value": "@activity('CopyIncrementalData').output.rowsCopied", "type": "Expression" }
+        }
+      },
+      {
+        "name": "UpdateWatermark",
+        "type": "Lookup",
+        "dependsOn": [{ "activity": "SetRowCount", "dependencyConditions": ["Succeeded"] }],
+        "linkedServiceName": { "referenceName": "@pipeline().parameters.ControlDbLinkedService", "type": "LinkedServiceReference" },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": {
+              "value": "MERGE dbo.pipeline_watermarks AS target\nUSING (\n  SELECT\n    '@{pipeline().Pipeline}' AS pipeline_name,\n    '@{pipeline().parameters.SourceSchema}.@{pipeline().parameters.SourceTable}' AS source_table,\n    (SELECT MAX([@{pipeline().parameters.WatermarkColumn}]) FROM [@{pipeline().parameters.SourceSchema}].[@{pipeline().parameters.SourceTable}]) AS new_watermark\n) AS source\nON target.pipeline_name = source.pipeline_name AND target.source_table = source.source_table\nWHEN MATCHED THEN UPDATE SET last_watermark = source.new_watermark, updated_at = GETUTCDATE()\nWHEN NOT MATCHED THEN INSERT (pipeline_name, source_table, last_watermark, updated_at)\n  VALUES (source.pipeline_name, source.source_table, source.new_watermark, GETUTCDATE());\nSELECT 1 AS result;",
+              "type": "Expression"
+            },
+            "firstRowOnly": true
+          }
+        }
+      },
+      {
+        "name": "OnFailure_CallErrorHandler",
+        "type": "ExecutePipeline",
+        "dependsOn": [
+          { "activity": "CopyIncrementalData", "dependencyConditions": ["Failed"] }
+        ],
+        "typeProperties": {
+          "pipeline": { "referenceName": "pl_error_handler", "type": "PipelineReference" },
+          "waitOnCompletion": false,
+          "parameters": {
+            "ParentPipelineName": "@pipeline().Pipeline",
+            "ParentRunId": "@pipeline().RunId",
+            "FailedActivityName": "CopyIncrementalData",
+            "ErrorMessage": "@activity('CopyIncrementalData').Error.message"
+          }
+        }
+      }
+    ]
+  }
+}

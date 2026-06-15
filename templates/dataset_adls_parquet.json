@@ -1,0 +1,25 @@
+{
+  "name": "ds_adls_parquet",
+  "properties": {
+    "type": "Parquet",
+    "description": "ADLS Gen2 Parquet dataset. Container, folder path, and filename are parameters.",
+    "parameters": {
+      "Container": { "type": "string" },
+      "FolderPath": { "type": "string" },
+      "FileName": { "type": "string" }
+    },
+    "linkedServiceName": {
+      "referenceName": "ls_adls_managed_identity",
+      "type": "LinkedServiceReference"
+    },
+    "typeProperties": {
+      "location": {
+        "type": "AzureBlobFSLocation",
+        "fileSystem": "@dataset().Container",
+        "folderPath": "@dataset().FolderPath",
+        "fileName": "@dataset().FileName"
+      },
+      "compressionCodec": "snappy"
+    }
+  }
+}

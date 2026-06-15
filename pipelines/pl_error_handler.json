@@ -1,0 +1,47 @@
+{
+  "name": "pl_error_handler",
+  "properties": {
+    "description": "Centralised error handler. Writes to dbo.pipeline_errors and sends a Teams webhook notification.",
+    "parameters": {
+      "ParentPipelineName": { "type": "string" },
+      "ParentRunId": { "type": "string" },
+      "FailedActivityName": { "type": "string" },
+      "ErrorMessage": { "type": "string" },
+      "ControlDbLinkedService": { "type": "string", "defaultValue": "ls_control_db" }
+    },
+    "activities": [
+      {
+        "name": "WriteErrorLog",
+        "type": "Lookup",
+        "linkedServiceName": { "referenceName": "@pipeline().parameters.ControlDbLinkedService", "type": "LinkedServiceReference" },
+        "typeProperties": {
+          "source": {
+            "type": "AzureSqlSource",
+            "sqlReaderQuery": {
+              "value": "INSERT INTO dbo.pipeline_errors (pipeline_name, run_id, failed_activity, error_message, error_timestamp)\nVALUES (\n  '@{pipeline().parameters.ParentPipelineName}',\n  '@{pipeline().parameters.ParentRunId}',\n  '@{pipeline().parameters.FailedActivityName}',\n  '@{replace(pipeline().parameters.ErrorMessage, '''', '''''')}',\n  GETUTCDATE()\n);\nSELECT 1 AS result;",
+              "type": "Expression"
+            },
+            "firstRowOnly": true
+          }
+        }
+      },
+      {
+        "name": "SendTeamsAlert",
+        "type": "WebActivity",
+        "dependsOn": [{ "activity": "WriteErrorLog", "dependencyConditions": ["Succeeded", "Failed"] }],
+        "typeProperties": {
+          "url": {
+            "value": "@activity('GetTeamsWebhook').output.value",
+            "type": "Expression"
+          },
+          "method": "POST",
+          "headers": { "Content-Type": "application/json" },
+          "body": {
+            "value": "{\n  \"@type\": \"MessageCard\",\n  \"@context\": \"http://schema.org/extensions\",\n  \"themeColor\": \"FF0000\",\n  \"summary\": \"ADF Pipeline Failure\",\n  \"sections\": [{\n    \"activityTitle\": \"Pipeline Failure: @{pipeline().parameters.ParentPipelineName}\",\n    \"facts\": [\n      { \"name\": \"Run ID\", \"value\": \"@{pipeline().parameters.ParentRunId}\" },\n      { \"name\": \"Failed Activity\", \"value\": \"@{pipeline().parameters.FailedActivityName}\" },\n      { \"name\": \"Time\", \"value\": \"@{utcNow()}\" },\n      { \"name\": \"Error\", \"value\": \"@{substring(pipeline().parameters.ErrorMessage, 0, min(500, length(pipeline().parameters.ErrorMessage)))}\" }\n    ]\n  }]\n}",
+            "type": "Expression"
+          }
+        }
+      }
+    ]
+  }
+}

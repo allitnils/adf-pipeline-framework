@@ -1,0 +1,21 @@
+{
+  "name": "ls_sql_parameterised",
+  "properties": {
+    "type": "AzureSqlDatabase",
+    "description": "Parameterised SQL Server linked service. Server and database are pipeline parameters; password is a Key Vault secret reference.",
+    "parameters": {
+      "ServerFqdn": { "type": "string" },
+      "DatabaseName": { "type": "string" }
+    },
+    "typeProperties": {
+      "connectionString": {
+        "value": "@{concat('Server=tcp:', linkedService().ServerFqdn, ',1433;Initial Catalog=', linkedService().DatabaseName, ';Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;Authentication=Active Directory Managed Identity;')}",
+        "type": "Expression"
+      }
+    },
+    "connectVia": {
+      "referenceName": "AutoResolveIntegrationRuntime",
+      "type": "IntegrationRuntimeReference"
+    }
+  }
+}

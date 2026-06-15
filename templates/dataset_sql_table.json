@@ -1,0 +1,20 @@
+{
+  "name": "ds_sql_table",
+  "properties": {
+    "type": "AzureSqlTable",
+    "description": "Generic SQL table dataset. Schema and table are passed as parameters.",
+    "parameters": {
+      "SchemaName": { "type": "string", "defaultValue": "dbo" },
+      "TableName": { "type": "string" },
+      "LinkedServiceName": { "type": "string" }
+    },
+    "linkedServiceName": {
+      "referenceName": "@dataset().LinkedServiceName",
+      "type": "LinkedServiceReference"
+    },
+    "typeProperties": {
+      "schema": "@dataset().SchemaName",
+      "table": "@dataset().TableName"
+    }
+  }
+}

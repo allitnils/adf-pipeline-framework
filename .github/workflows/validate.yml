@@ -1,0 +1,25 @@
+name: Validate ADF Artefacts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate pipeline JSON artefacts
+        run: python tests/validate_pipelines.py
+
+      - name: Check JSON formatting
+        run: |
+          find pipelines templates -name '*.json' | while read f; do
+            python -m json.tool "$f" > /dev/null || (echo "Invalid JSON: $f" && exit 1)
+          done
